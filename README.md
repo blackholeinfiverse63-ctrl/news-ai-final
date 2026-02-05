@@ -62,6 +62,48 @@ npm run dev
 - `GET /api/feedback/metrics` - Get RL feedback metrics
 - `WS ws://localhost:3001` - WebSocket for streaming
 
+## Pilot Readiness
+
+### Channels × Avatars
+- Channels: ttv, vaani, other
+- Avatars: avatarA, avatarB, avatarC
+
+### Run Pilot
+```bash
+node src/validation/run-pilot.js
+```
+Outputs JSON with latency, reward, success, iterations for all combinations.
+
+### Integration Diagram
+```
+           +---------------------------+
+           |  Chandragupta Frontend   |
+           |  (Next.js / App Router)  |
+           +------------+--------------+
+                        |
+                        v
+         +--------------+---------------+
+         |        Noopur News AI        |
+         |  Express + WebSocket (3000/1)|
+         |  Agents + RL + LangGraph     |
+         +---+-----------+-----------+--+
+             |           |           |
+             v           v           v
+        Fetch         Verify       Script
+             \           |           /
+              \          v          /
+               +------ Feedback ----+
+                         |
+                         v
+                +--------+--------+
+                |       BHIV      |
+                |  TTV  |  Vaani  |
+                +--------+--------+
+                        |
+                        v
+                 WebSocket Broadcast
+```
+
 ## Phases
 
 ### Phase 1: MongoDB Atlas + Uniguru Integration
@@ -88,3 +130,8 @@ npm run dev
 - TTV/Vaani endpoint integration
 - WebSocket streaming
 - End-to-end testing
+
+## Production Notes
+- Optimized indexes: publishedAt, tags, processingLog.stage; agentRole; rewardScore, latency
+- Seeya-compatible JSON: /api/bhiv/process, /api/bhiv/stream, /api/bhiv/core/sync
+- Threshold tuning: `POST /api/feedback/threshold` with `{ "threshold": 0.6 }`

@@ -5,6 +5,22 @@ import { getNewsItem, getNewsByStatus } from '../db/connection.js';
 export const createBhivRouter = (newsPipeline, rlFeedbackLoop, broadcastUpdate = () => {}) => {
   const router = express.Router();
 
+  function mapNoopurToSeeyaArticle(item, reward = 0) {
+    return {
+      id: String(item._id),
+      title: item.title,
+      source_name: item.source || 'noopur',
+      source_url: item.sourceUrl || '',
+      thumbnail_url: item.thumbnail_url || '',
+      category: item.classification?.category || 'general',
+      published_at: item.publishedMetadata?.publishedAt || new Date(),
+      relevance_score: reward || item.feedback?.rewardScore || 0,
+      processing_status: item.status,
+      processing_progress: item.processingLog?.length || 0,
+      group_key: item.classification?.subcategory || null
+    };
+  }
+
   /**
    * POST /api/bhiv/process - Process news through pipeline and send to BHIV
    */
@@ -33,7 +49,8 @@ export const createBhivRouter = (newsPipeline, rlFeedbackLoop, broadcastUpdate =
         newsItemId,
         status: 'published',
         reward: pipelineResult.finalRewardScore,
-        bhivStatus: bhivResult.status
+        bhivStatus: bhivResult.status,
+        article: mapNoopurToSeeyaArticle(newsItem, pipelineResult.finalRewardScore)
       });
 
       res.json({
@@ -46,7 +63,8 @@ export const createBhivRouter = (newsPipeline, rlFeedbackLoop, broadcastUpdate =
           title: newsItem.title,
           status: newsItem.status,
           reward: pipelineResult.finalRewardScore
-        }
+        },
+        seeya_compat: mapNoopurToSeeyaArticle(newsItem, pipelineResult.finalRewardScore)
       });
     } catch (error) {
       console.error('Error in BHIV processing:', error.message);
@@ -86,16 +104,26 @@ export const createBhivRouter = (newsPipeline, rlFeedbackLoop, broadcastUpdate =
       // Stream to BHIV
       const streamResult = await streamToBhiv(target, newsItems);
 
+       const seeyaPayload = newsItems.map(n => mapNoopurToSeeyaArticle(n));
       broadcastUpdate('stream_initiated', {
         target,
         itemsStreamed: newsItems.length,
-        status: streamResult.status
+        status: streamResult.status,
+        articles: seeyaPayload
       });
 
       res.json({
         success: true,
         message: `Streamed ${newsItems.length} items to ${target}`,
-        streamResult
+        streamResult,
+        seeya_compat: {
+          articles: seeyaPayload,
+          meta: {
+            total_count: seeyaPayload.length,
+            current_page: 1,
+            has_next: false
+          }
+        }
       });
     } catch (error) {
       console.error('Error in BHIV streaming:', error.message);
@@ -165,13 +193,44 @@ export const createBhivRouter = (newsPipeline, rlFeedbackLoop, broadcastUpdate =
           other: []
         },
         publishedAt: newsItem.publishedMetadata?.publishedAt,
-        status: newsItem.status
+        status: newsItem.status,
+        seeya_compat: mapNoopurToSeeyaArticle(newsItem)
       });
     } catch (error) {
       res.status(500).json({
         success: false,
         error: error.message
       });
+    }
+  });
+
+  /**
+   * GET /api/bhiv/core/sync - Produce live feed payload for Core consumers
+   */
+  router.get('/core/sync', async (req, res) => {
+    try {
+      const items = await getNewsByStatus('published');
+      const articles = items.map(n => mapNoopurToSeeyaArticle(n));
+      broadcastUpdate('core_sync', {
+        articles,
+        meta: {
+          total_count: articles.length,
+          current_page: 1,
+          has_next: false
+        }
+      });
+      res.json({
+        success: true,
+        articles,
+        meta: {
+          total_count: articles.length,
+          current_page: 1,
+          has_next: false
+        }
+      });
+    } catch (error) {
+      console.error('Error in Core sync:', error.message);
+      res.status(500).json({ success: false, error: error.message });
     }
   });
 

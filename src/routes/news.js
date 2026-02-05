@@ -12,6 +12,43 @@ export const createNewsRouter = (uniguruService) => {
   const router = express.Router();
 
   /**
+   * GET /api/news - List news items with optional filters
+   * Query: status=raw|verified|published, category=<string>, limit=<int>
+   */
+  router.get('/', async (req, res) => {
+    try {
+      const status = (req.query.status || 'published').toString().toLowerCase();
+      const category = req.query.category ? req.query.category.toString().toLowerCase() : null;
+      const limit = req.query.limit ? Math.max(1, Math.min(100, parseInt(req.query.limit, 10))) : 20;
+      const validStatuses = ['raw', 'verified', 'published'];
+      if (!validStatuses.includes(status)) {
+        return res.status(400).json({ success: false, error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+      }
+      const items = await getNewsByStatus(status);
+      const filtered = category ? items.filter(i => (i.classification?.category || '').toLowerCase() === category) : items;
+      const sliced = filtered.slice(0, limit);
+      res.json({
+        success: true,
+        status,
+        count: sliced.length,
+        data: sliced.map(i => ({
+          id: i._id,
+          title: i.title,
+          source: i.source,
+          category: i.classification?.category || 'general',
+          status: i.status,
+          timestamp: i.updatedAt || i.createdAt,
+          summary: i.summary?.short || null,
+          insights: { sentiment: i.sentiment?.label || null },
+          pipeline: { processingLog: (i.processingLog || []).length }
+        }))
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  /**
    * POST /api/news - Submit raw news item
    */
   router.post('/', async (req, res) => {

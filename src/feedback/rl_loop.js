@@ -1,4 +1,6 @@
 import { getNewsItem, updateNewsItem, createFeedbackMetrics, getFeedbackMetrics, updateFeedbackMetrics } from '../db/connection.js';
+import fs from 'fs';
+import path from 'path';
 
 class RLFeedbackLoop {
   constructor(agentRegistry) {
@@ -25,8 +27,18 @@ class RLFeedbackLoop {
       // 2. Evaluate engagement prediction
       const engagementPrediction = this.evaluateEngagementPrediction(newsItem);
 
-      // 3. Calculate composite reward
-      const rewardScore = (toneAccuracy * 0.4) + (engagementPrediction * 0.6);
+      const baseReward = (toneAccuracy * 0.4) + (engagementPrediction * 0.6);
+      const existingMetrics = await getFeedbackMetrics(newsItemId);
+      const priorRewards = (existingMetrics?.iterationHistory || []).map(i => i.reward);
+      const meanPrior = priorRewards.length ? priorRewards.reduce((a, b) => a + b, 0) / priorRewards.length : baseReward;
+      const latencyMs = Date.now() - new Date(newsItem.createdAt).getTime();
+      const deterministic = String(process.env.RL_DETERMINISTIC || '').toLowerCase() === 'true';
+      const latencyFactor = deterministic ? 1.0 : (latencyMs > 30000 ? 0.9 : 1.0);
+      const correctionPressure = deterministic ? 0 : (existingMetrics?.correctionMetrics?.totalCorrections || 0);
+      const correctionFactor = deterministic ? 1.0 : (correctionPressure > 3 ? 0.9 : 1.0);
+      const scalingBase = deterministic ? baseReward : (meanPrior * 0.5 + baseReward * 0.5);
+      const scaling = Math.max(0.7, Math.min(1.3, scalingBase)) * latencyFactor * correctionFactor;
+      const rewardScore = Math.max(0, Math.min(1, baseReward * scaling));
 
       // 4. Determine if corrections needed
       const correctionsNeeded = rewardScore < this.feedbackThreshold;
@@ -36,9 +48,6 @@ class RLFeedbackLoop {
         correctionTypes.push(...this.determineCorrectionTypes(newsItem, rewardScore));
       }
 
-      // 5. Create/update feedback metrics
-      const existingMetrics = await getFeedbackMetrics(newsItemId);
-      
       const metricsData = {
         newsItemId,
         rewardScore,
@@ -76,6 +85,28 @@ class RLFeedbackLoop {
         await updateFeedbackMetrics(newsItemId, metricsData);
       } else {
         await createFeedbackMetrics(metricsData);
+      }
+
+      const histRewards = metricsData.iterationHistory.map(i => i.reward);
+      const meanReward = histRewards.reduce((a, b) => a + b, 0) / histRewards.length;
+      this.feedbackThreshold = Math.max(0.5, Math.min(0.9, 0.6 + (meanReward - 0.5) * 0.2));
+
+      try {
+        const dir = path.join(process.cwd(), 'logs', 'rl');
+        fs.mkdirSync(dir, { recursive: true });
+        const line = JSON.stringify({
+          newsItemId,
+          rewardScore,
+          toneAccuracy,
+          engagementPrediction,
+          correctionsNeeded,
+          correctionTypes,
+          meanReward,
+          totalLatency: metricsData.latency.totalLatency,
+          timestamp: new Date().toISOString()
+        }) + '\n';
+        fs.appendFileSync(path.join(dir, 'rl_metrics.jsonl'), line);
+      } catch (e) {
       }
 
       console.log(`[RL Loop] Reward score: ${rewardScore.toFixed(2)} - Corrections needed: ${correctionsNeeded}`);

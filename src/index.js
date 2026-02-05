@@ -9,6 +9,8 @@ import { initializeAgents } from './agents/initialize.js';
 import RLFeedbackLoop from './feedback/rl_loop.js';
 import NewsProcessingPipeline from './pipeline/langgraph.js';
 import { createBhivRouter } from './routes/bhiv.js';
+import { createAgentsRouter } from './routes/agents.js';
+import { createFeedbackRouter } from './routes/feedback.js';
 
 const app = express();
 const server = createServer(app);
@@ -16,6 +18,21 @@ const server = createServer(app);
 // Middleware
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+// Lightweight CORS without external package
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000').split(',');
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Client-Nonce, X-Signature, X-Timestamp');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+  next();
+});
 
 // Initialize services
 let uniguruService;
@@ -61,6 +78,8 @@ async function initializeApp() {
     console.log('6️⃣  Setting up API routes...');
     app.use('/api/news', createNewsRouter(uniguruService));
     app.use('/api/bhiv', createBhivRouter(newsPipeline, rlFeedbackLoop, broadcastUpdate));
+    app.use('/api/agents', createAgentsRouter(agentRegistry));
+    app.use('/api/feedback', createFeedbackRouter(rlFeedbackLoop, uniguruService));
 
     // 7. Health check endpoint
     app.get('/health', (req, res) => {
@@ -81,6 +100,7 @@ async function initializeApp() {
       res.json({
         system: 'Noopur News AI',
         version: '1.0.0',
+        releaseTag: process.env.RELEASE_TAG || 'demo-stable-v1',
         agents: {
           total: agentRegistry.getAllAgents().length,
           byRole: {
@@ -94,6 +114,78 @@ async function initializeApp() {
         pipeline: newsPipeline.getPipelineStats() || 'no data',
         feedbackThreshold: rlFeedbackLoop.feedbackThreshold
       });
+    });
+
+    // 9. Processed item polling endpoint (for PipelineViewer)
+    app.get('/api/processed/:id', async (req, res) => {
+      try {
+        const { getNewsItem } = await import('./db/connection.js');
+        const item = await getNewsItem(req.params.id);
+        if (!item) {
+          return res.status(404).json({ success: false, error: 'News item not found' });
+        }
+        const log = item.processingLog || [];
+        const hasSummary = !!item.summary?.medium || !!item.summary?.short;
+        const hasVerification = !!item.verification || item.status === 'verified' || item.status === 'published';
+        const published = item.status === 'published';
+        const voiced = !!item.publishedMetadata?.audioUrl || !!item.publishedMetadata?.distribution?.vaani;
+        const fetchedStage = log.find(l => l.stage === 'created') ? 'completed' : 'pending';
+        const filteredStage = hasVerification ? 'completed' : (log.find(l => l.stage === 'enrichment_start') ? 'processing' : 'pending');
+        const summarizedStage = hasSummary ? 'completed' : 'pending';
+        const scriptedStage = hasSummary ? 'completed' : 'pending';
+        const verifiedStage = hasVerification ? 'completed' : 'pending';
+        const voicedStage = voiced ? 'completed' : (published ? 'processing' : 'pending');
+        res.json({
+          success: true,
+          status: item.status,
+          pipeline: {
+            fetched: { status: fetchedStage, timestamp: null },
+            filtered: { status: filteredStage, timestamp: null },
+            summarized: { status: summarizedStage, timestamp: null },
+            verified: { status: verifiedStage, timestamp: null },
+            scripted: { status: scriptedStage, timestamp: null },
+            voiced: { status: voicedStage, timestamp: null }
+          }
+        });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    // 10. Audio preview endpoint (for TTSPlayer)
+    app.get('/api/audio/:id', async (req, res) => {
+      try {
+        const { getNewsItem } = await import('./db/connection.js');
+        const item = await getNewsItem(req.params.id);
+        if (!item) {
+          return res.status(404).json({ success: false, error: 'News item not found' });
+        }
+        const audioUrl = item.publishedMetadata?.audioUrl || null;
+        res.json({
+          success: true,
+          available: !!audioUrl,
+          url: audioUrl,
+          note: audioUrl ? 'Audio available' : 'Audio not yet generated'
+        });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    // 11. Category listing endpoint (for filters)
+    app.get('/api/categories', async (req, res) => {
+      try {
+        const { getNewsByStatus } = await import('./db/connection.js');
+        const items = await getNewsByStatus('published');
+        const counts = {};
+        for (const it of items) {
+          const cat = it.classification?.category || 'general';
+          counts[cat] = (counts[cat] || 0) + 1;
+        }
+        res.json({ success: true, categories: Object.keys(counts), counts });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
     });
 
     // Start Express Server

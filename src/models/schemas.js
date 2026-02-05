@@ -119,6 +119,9 @@ newsItemSchema.index({ status: 1, createdAt: -1 });
 newsItemSchema.index({ 'classification.category': 1 });
 newsItemSchema.index({ 'sentiment.label': 1 });
 newsItemSchema.index({ 'verification.verified': 1 });
+newsItemSchema.index({ 'publishedMetadata.publishedAt': -1 });
+newsItemSchema.index({ tags: 1 });
+newsItemSchema.index({ 'processingLog.stage': 1 });
 
 export const NewsItem = mongoose.model('NewsItem', newsItemSchema);
 
@@ -196,6 +199,7 @@ const agentTaskSchema = new mongoose.Schema(
 agentTaskSchema.index({ agentId: 1, status: 1 });
 agentTaskSchema.index({ status: 1, createdAt: -1 });
 agentTaskSchema.index({ newsItemId: 1 });
+agentTaskSchema.index({ agentRole: 1 });
 
 export const AgentTask = mongoose.model('AgentTask', agentTaskSchema);
 
@@ -250,3 +254,6 @@ const feedbackMetricsSchema = new mongoose.Schema(
 );
 
 export const FeedbackMetrics = mongoose.model('FeedbackMetrics', feedbackMetricsSchema);
+feedbackMetricsSchema.index({ rewardScore: -1 });
+feedbackMetricsSchema.index({ toneAccuracy: -1 });
+feedbackMetricsSchema.index({ 'latency.totalLatency': 1 });

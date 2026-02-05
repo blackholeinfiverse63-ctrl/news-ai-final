@@ -9,7 +9,9 @@
     "dev": "nodemon src/index.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "validate-samples": "node src/validation/validate-samples.js",
-    "seed-db": "node src/db/seed.js"
+    "seed-db": "node src/db/seed.js",
+    "scheduler": "node src/workers/scheduler.js",
+    "queue-worker": "node src/workers/queue_worker.js"
   },
   "dependencies": {
     "express": "^4.18.2",
